@@ -4,7 +4,7 @@ CXXFLAGS ?= -std=c++20 -O3 -Wall -Wextra -fPIC
 BUILD_DIR ?= build
 LIB_DIR ?= $(HOME)/.local/lib
 BIN_DIR ?= $(HOME)/.local/bin
-ROUTER_DIR ?= vendor/router
+ROUTER_DIR ?= ../search
 
 TARGETS = $(BUILD_DIR)/libtaskflow_dtl.so $(BUILD_DIR)/libtaskflow_anchor.so $(BUILD_DIR)/manifold
 

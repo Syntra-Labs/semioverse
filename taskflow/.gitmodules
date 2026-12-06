@@ -1,3 +1,0 @@
-[submodule "vendor/router"]
-	path = vendor/router
-	url = https://github.com/Syntra-Labs/router.git
