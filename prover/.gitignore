@@ -1,0 +1,12 @@
+build/
+bin/
+my_bin/
+.venv/
+__pycache__/
+*.pyc
+*.o
+*.a
+*.so
+.DS_Store
+*.log
+crates/lgcc/target/
