@@ -1,0 +1,24 @@
+# Build outputs
+build/
+bin/
+lib/
+.lake/
+*.o
+*.so
+*.a
+*.dylib
+*.dll
+*.exe
+
+# Manifold databases & checkpoints
+*.mfd
+*.mfd.tmp
+*.checkpoint
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
