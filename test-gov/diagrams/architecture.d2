@@ -1,0 +1,33 @@
+direction: down
+
+tier1: "Tier 1: Human Intent (Atomic Issue #Dn)" {
+  shape: document
+}
+
+tier2: "Tier 2: Declarative AST (architecture.d2)" {
+  shape: rectangle
+}
+
+tier5: "Tier 5: Lean 4 Formal Kernel (ConstitutionalSEF.lean)" {
+  shape: class
+  style.fill: "#e1f5fe"
+}
+
+tier3: "Tier 3: C++20 Runtime Engine (main.cpp)" {
+  shape: code
+}
+
+tier7: "Tier 7: Protobuf IDL (schema.proto)" {
+  shape: hexagon
+}
+
+tier8: "Tier 8: Telemetry Stream (PromQL Metric Stream)" {
+  shape: cylinder
+}
+
+tier1 -> tier2: "1. Transpiles Scope"
+tier2 -> tier5: "2. Formal Spec Input"
+tier5 -> tier3: "3. Stage 5 Firewall Certification (Sigma)"
+tier3 -> tier7: "4. Binds C++ Structs"
+tier3 -> tier8: "5. Emits Metrics"
+tier8 -> tier1: "6. SU(7) Webhook Loopback (Auto Issue #Dn+1)"
