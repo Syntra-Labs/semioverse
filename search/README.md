@@ -13,7 +13,6 @@
    - **Fuzzy File Matching**: Fast path matching with word boundary and case detection (similar to FZF).
    - **Full-Text BM25 Ranking**: Keyword content search with proximity scoring and typo tolerance.
    - **Code Symbol Detection**: Extracts function definitions, classes, and types across C/C++, Rust, Python, Go, TypeScript, Lua, and Lean.
-   - **C API (`search_engine.h`)**: Ready for direct embedding into Neovim (via LuaJIT `ffi`), Python (`ctypes`), or Rust (`bindgen`).
 
 2. **Reference Placement & Gap Verification Engine (`manifold`)**:
    - Pure C++20 zero-dependency reference placement, discovery, and code-gap filling engine.
@@ -60,7 +59,7 @@ make all
 # Run full test suite (Manifold Phase 4 verification + Search unit tests)
 make test
 
-# Install binaries to ~/.local/bin and libraries to ~/.local/lib
+# Install binaries to ~/.local/bin
 make install
 ```
 
@@ -125,9 +124,8 @@ ctest --test-dir build --output-on-failure
 
 ---
 
-## 5. `router-search` CLI & Neovim `:Find` Plugin
+## 5. `router-search` CLI
 
-### Command Line Tool
 `router-search` is a fast CLI tool for code, symbol, and file searching with colorized output, file-only mode, and JSON export:
 
 ```bash
@@ -147,40 +145,8 @@ router-search --json "solve_puzzle"
 router-search -n 10 "tokenizer"
 ```
 
-### Neovim Plugin Integration (`:Find`)
-
-`router` is also a full Neovim plugin providing interactive hybrid search (`FZF + BM25 + AST`):
-
-#### Installation
-Using `lazy.nvim`:
-```lua
-{
-    "Syntra-Labs/router",
-    opts = {
-        keymap = "<leader>f", -- or false to disable default mapping
-    },
-}
-```
-
-Or using `vim-plug`:
-```vim
-Plug 'Syntra-Labs/router'
-```
-
-#### Commands & Usage
-- `:Find` opens the interactive floating search bar.
-- Press `<leader>f` to trigger `:Find`.
-- Type search queries with live preview:
-  - Scopes: `@algo <query>`, `@docs <query>`, `@deps <query>`, `@code <query>`
-  - Scoped directories: `:Find parse_json in src/ parser/`
-- Navigation:
-  - `<CR>`: Jump to match and close.
-  - `<Tab>` or `p`: Live preview match in the editor split.
-  - `<Down>` / `<Up>` / `<C-n>` / `<C-p>`: Select next/previous result.
-  - `<Esc>` or `q`: Close search window.
-
 ---
 
 ## 6. License & Attribution
 
-Part of the **Syntra Labs** systems architecture. Designed for pairing with `synvim`, `taskflow`, `scribe`, and modern terminal workflows.
+Part of the **Syntra Labs** systems architecture. Designed for terminal Unix workflows.

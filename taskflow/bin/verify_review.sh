@@ -25,7 +25,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       if ! echo "$msg" | grep -Eq "Approved-by:[[:space:]]+.+"; then
         echo "❌ [GIT PUSH ABORTED]: Commit $commit requires human approval verification."
         echo "   Commit message missing: 'Approved-by: Human Name <email>'"
-        echo "   Please review changes using :GitReview and approve with :Accept in Neovim."
+        echo "   Please review changes using 'taskflow review' and approve with '--accept <id>' or an 'Approved-by:' trailer."
         exit 1
       fi
     fi

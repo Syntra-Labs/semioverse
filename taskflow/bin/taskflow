@@ -6,7 +6,7 @@ Anchors all tasks and intent directly into source code as the single source of t
 preventing task loss from session interruptions and computer crashes.
 
 Powered by Google Antigravity (agy) agent with automatic opencode failover.
-Dual CLI & Neovim workflow.
+Terminal-first CLI workflow.
 """
 
 import sys
@@ -78,15 +78,46 @@ def find_git_root(start_dir: Optional[Path] = None) -> Path:
     return (start_dir or Path.cwd()).resolve()
 
 
-def get_active_nvim_socket() -> Optional[str]:
-    runtime_dir = f"/run/user/{os.getuid()}"
-    if not os.path.exists(runtime_dir):
-        return None
-    for entry in sorted(os.listdir(runtime_dir), reverse=True):
-        if entry.startswith("nvim.") and entry.endswith(".0"):
-            sock_path = os.path.join(runtime_dir, entry)
-            return sock_path
-    return None
+def _glob_to_regex(pattern: str) -> str:
+    """Convert a simple file glob (e.g. 'src/*.py', '**/*.rs') into a regex."""
+    rx = ["^"]
+    i = 0
+    n = len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "*" and i + 1 < n and pattern[i + 1] == "*":
+            rx.append(".*")
+            i += 2
+            if i < n and pattern[i] == "/":
+                rx.append("(/.*)?")
+                i += 1
+        elif c == "*":
+            rx.append("[^/]*")
+            i += 1
+        elif c == "?":
+            rx.append("[^/]")
+            i += 1
+        elif c in ".+()[]{}^$|\\":
+            rx.append("\\" + c)
+            i += 1
+        else:
+            rx.append(c)
+            i += 1
+    rx.append("$")
+    return "".join(rx)
+
+
+def _matches_pattern(path: str, pattern: str) -> bool:
+    if not pattern:
+        return False
+    try:
+        if pattern.startswith("^"):
+            return re.search(pattern, path) is not None
+        if re.match(_glob_to_regex(pattern), path):
+            return True
+        return path.endswith(pattern)
+    except re.error:
+        return path == pattern
 
 
 def extract_tasks_from_file(file_path: Path) -> List[Dict[str, Any]]:
@@ -368,45 +399,45 @@ def parse_solution_json(raw_response: str) -> Optional[Dict[str, Any]]:
 
 
 def validate_dtl_policy(root: Path, task: Dict[str, Any], file_path: Path, new_content: str) -> Tuple[bool, Optional[str], Optional[str]]:
-    so_paths = [
-        root / "build" / "libsynvim_dtl.so",
-        Path.home() / ".local" / "lib" / "libsynvim_dtl.so",
-        Path("/usr/local/lib/libsynvim_dtl.so"),
-    ]
-    for so_path in so_paths:
-        if so_path.exists():
-            try:
-                import ctypes
-                lib = ctypes.CDLL(str(so_path))
-                class DtlValidationResult(ctypes.Structure):
-                    _fields_ = [
-                        ("code", ctypes.c_int),
-                        ("message", ctypes.c_char_p),
-                        ("ctd_action", ctypes.c_char_p),
-                    ]
-                lib.dtl_validate_patch.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
-                lib.dtl_validate_patch.restype = DtlValidationResult
+    """Enforce Prohibition -> Permission -> Invariant rules in pure Python."""
+    try:
+        rel_file = str(file_path.relative_to(root))
+    except ValueError:
+        rel_file = str(file_path)
+    if rel_file.startswith("./"):
+        rel_file = rel_file[2:]
 
-                task_spec = {
-                    "id": task.get("id", "task"),
-                    "allow": task.get("allow", []),
-                    "deny": task.get("forbid", []),
-                }
-                task_json = json.dumps(task_spec).encode("utf-8")
-                try:
-                    rel_file = str(file_path.relative_to(root)).encode("utf-8")
-                except ValueError:
-                    rel_file = str(file_path).encode("utf-8")
-                patch_bytes = new_content.encode("utf-8")
-                res = lib.dtl_validate_patch(task_json, rel_file, patch_bytes)
-                if res.code == 0:
-                    return True, None, None
-                msg = res.message.decode("utf-8") if res.message else "DTL Normative Violation"
-                ctd = res.ctd_action.decode("utf-8") if res.ctd_action else "auto_revert"
-                return False, msg, ctd
-            except Exception:
-                pass
-            break
+    global_prohibitions = (
+        r"\.env($|\..*)",
+        r".*Cargo\.lock$",
+        r".*package-lock\.json$",
+        r".*yarn\.lock$",
+        r".*\.pem$",
+        r".*\.key$",
+        r".*id_rsa($|\.pub$)",
+    )
+    for pat in global_prohibitions:
+        if re.search(pat, rel_file):
+            return False, f"PROHIBITION VIOLATION (F): Write access forbidden on sensitive file: {rel_file}", "auto_revert;mark_revise"
+
+    for pattern in task.get("forbid", []) + task.get("deny", []):
+        if _matches_pattern(rel_file, pattern):
+            return False, f"PROHIBITION VIOLATION (F): File '{rel_file}' matches task deny policy '{pattern}'", "auto_revert;mark_revise"
+
+    allow_list = task.get("allow") or task.get("modifies") or []
+    if allow_list and not any(_matches_pattern(rel_file, p) for p in allow_list):
+        return False, f"PERMISSION VIOLATION (P): File '{rel_file}' is outside task modification scope", "revert_patch;mark_revise"
+
+    secret_rules = (
+        (r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----", "Private key material detected in diff"),
+        (r"AKIA[0-9A-Z]{16}", "AWS Access Key ID detected in diff"),
+        (r"ghp_[0-9a-zA-Z]{36}", "GitHub personal access token detected in diff"),
+        (r"xox[baprs]-[0-9a-zA-Z]{10,48}", "Slack API token detected in diff"),
+    )
+    for pat, msg in secret_rules:
+        if re.search(pat, new_content):
+            return False, f"INVARIANT VIOLATION (Box): Safety invariant broken: {msg}", "purge_diff;alert_human"
+
     return True, None, None
 
 
@@ -532,20 +563,20 @@ Emit ONLY raw JSON. No markdown code blocks, no prose before or after.
         sys.stderr.write(f"{BOLD}{YELLOW}Executing Contrary-to-Duty (CTD) Repair: {ctd_action}{RESET}\n\n")
         return 1
 
-    # Apply or Interactive
+    # Apply or Edit in $EDITOR
     if args.interactive:
-        return launch_nvim_interactive(file_path, start_line, new_content, old_count)
+        return open_in_editor(file_path, start_line)
 
     if args.apply:
         meta = apply_changes(file_path, file_lines, start_line, old_count, new_lines, root, task_id, desc)
         print(f"{BOLD}{GREEN}✓ Applied implementation to {file_path}:{start_line}{RESET}")
         print(f"{BOLD}{YELLOW}● [Git Review] Recorded as UNREVIEWED (ID: {meta['id']}){RESET}")
-        print(f"{DIM}  Review anytime with ':GitReview' in Neovim or 'agent review' in CLI.{RESET}")
+        print(f"{DIM}  Review anytime with 'taskflow review'.{RESET}")
         return 0
 
     # Prompt user
     try:
-        choice = input(f"{BOLD}Apply these changes to {file_path.name}? [y/N/i(nteractive)] {RESET}").strip().lower()
+        choice = input(f"{BOLD}Apply these changes to {file_path.name}? [y/N/e(dit)] {RESET}").strip().lower()
     except (KeyboardInterrupt, EOFError):
         print(f"\n{YELLOW}Cancelled.{RESET}")
         return 0
@@ -554,10 +585,10 @@ Emit ONLY raw JSON. No markdown code blocks, no prose before or after.
         meta = apply_changes(file_path, file_lines, start_line, old_count, new_lines, root, task_id, desc)
         print(f"{BOLD}{GREEN}✓ Successfully applied changes to {file_path}:{start_line}{RESET}")
         print(f"{BOLD}{YELLOW}● [Git Review] Recorded as UNREVIEWED (ID: {meta['id']}){RESET}")
-        print(f"{DIM}  Review anytime with ':GitReview' in Neovim or 'agent review' in CLI.{RESET}")
+        print(f"{DIM}  Review anytime with 'taskflow review'.{RESET}")
         return 0
-    elif choice == "i" or choice == "interactive":
-        return launch_nvim_interactive(file_path, start_line, new_content, old_count)
+    elif choice in ("e", "edit", "i", "interactive"):
+        return open_in_editor(file_path, start_line)
     else:
         print(f"{YELLOW}Changes not applied.{RESET}")
         return 0
@@ -763,7 +794,7 @@ def handle_review_command(args: argparse.Namespace, root: Path) -> int:
                 print(f"{DIM}{l}{RESET}")
         print(f"{BOLD}{CYAN}└──────────────────────────────────────────────────────────────┘{RESET}\n")
 
-    action = input(f"{BOLD}Action for {rev['id']}? [a]ccept (approved) / [r]eject (revert changes) / [i]nteractive nvim / [s]kip: {RESET}").strip().lower()
+    action = input(f"{BOLD}Action for {rev['id']}? [a]ccept (approved) / [r]eject (revert changes) / [e]dit ($EDITOR) / [s]kip: {RESET}").strip().lower()
     if action == "a" or action == "accept":
         accept_review_record(root, rev)
         print(f"{BOLD}{GREEN}✓ Implementation {rev['id']} accepted and approved by human.{RESET}")
@@ -772,14 +803,8 @@ def handle_review_command(args: argparse.Namespace, root: Path) -> int:
             print(f"{BOLD}{YELLOW}✓ Implementation {rev['id']} rejected: cleanly reverted changes on {rev['target_file']}!{RESET}")
         else:
             print(f"{RED}Error: Reversion failed.{RESET}")
-    elif action == "i" or action == "interactive":
-        sock = get_active_nvim_socket()
-        if sock and os.path.exists(sock):
-            cmd = ["nvim", "--server", sock, "--remote-send", "<Cmd>GitReview<CR>"]
-            subprocess.run(cmd)
-            print(f"{BOLD}{BLUE}Opened review in active Neovim session.{RESET}")
-        else:
-            subprocess.call(["nvim", f"+{rev['start_line']}", "+GitReview", str(root / rev['target_file'])])
+    elif action in ("e", "edit", "i", "interactive"):
+        open_in_editor(root / rev['target_file'], rev.get('start_line', 1))
     return 0
 
 
@@ -792,31 +817,10 @@ def apply_changes(file_path: Path, orig_lines: List[str], start_line: int, old_c
     return meta
 
 
-def launch_nvim_interactive(file_path: Path, start_line: int, new_content: str, old_count: int) -> int:
-    sock = get_active_nvim_socket()
-    abs_path = str(file_path.resolve())
-
-    if sock and os.path.exists(sock):
-        # Transmit to running Neovim instance
-        print(f"{BOLD}{BLUE}--> Sending in-line diff to active Neovim session ({sock})...{RESET}")
-        lua_code = f"""
-        local bufnr = vim.fn.bufadd('{abs_path}')
-        vim.fn.bufload(bufnr)
-        local cur_win = vim.api.nvim_get_current_win()
-        vim.api.nvim_win_set_buf(cur_win, bufnr)
-        pcall(vim.api.nvim_win_set_cursor, cur_win, {{{start_line}, 0}})
-        require('agent').show_inline_diff(bufnr, {start_line}, [==[{new_content}]==], {old_count}, false)
-        """
-        escaped_lua = lua_code.replace('"', '\\"')
-        cmd = ["nvim", "--server", sock, "--remote-expr", f'luaeval("{escaped_lua}")']
-        subprocess.run(cmd, capture_output=True)
-        return 0
-    else:
-        # Start new nvim session with diff
-        print(f"{BOLD}{BLUE}--> Opening Neovim at {file_path}:{start_line}...{RESET}")
-        lua_init = f"require('agent').show_inline_diff(vim.api.nvim_get_current_buf(), {start_line}, [==[{new_content}]==], {old_count}, false)"
-        cmd = ["nvim", f"+{start_line}", f"+lua {lua_init}", str(file_path)]
-        return subprocess.call(cmd)
+def open_in_editor(file_path: Path, start_line: int) -> int:
+    editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vim"
+    print(f"{BOLD}{BLUE}--> Opening {file_path}:{start_line} in {editor}...{RESET}")
+    return subprocess.call([editor, f"+{start_line}", str(file_path)])
 
 
 def handle_history_command(args, root: Path) -> int:
@@ -849,15 +853,15 @@ def handle_history_command(args, root: Path) -> int:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="agent: Source-First Task Execution Engine (CLI & Neovim)",
+        description="taskflow: Source-First Task Execution Engine (Terminal CLI)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Examples:
-  agent src/eval.py              # Execute in-line TODO in src/eval.py
-  agent src/eval.py:42           # Target TODO specifically at line 42
-  agent task.txt                 # Implement task described in task.txt
-  agent --list                   # Scan and list all in-line tasks in repo
-  agent --apply src/eval.py      # Non-interactively apply implementation
-  agent -i src/eval.py           # Review implementation in Neovim in-line diff
+  taskflow src/eval.py           # Execute in-line TODO in src/eval.py
+  taskflow src/eval.py:42        # Target TODO specifically at line 42
+  taskflow task.txt              # Implement task described in task.txt
+  taskflow --list                # Scan and list all in-line tasks in repo
+  taskflow --apply src/eval.py   # Non-interactively apply implementation
+  taskflow review                # Review pending implementations in terminal
         """
     )
     parser.add_argument("target", nargs="?", default=".", help="Target file (file.py[:line]), task ID, or directory (default: current directory)")
@@ -865,7 +869,7 @@ def main():
     parser.add_argument("--line", "-l", type=int, default=None, help="Specific target line number in file")
     parser.add_argument("--apply", "-a", action="store_true", help="Automatically apply changes to file without prompting")
     parser.add_argument("--diff", "-d", action="store_true", help="Print unified diff only and exit")
-    parser.add_argument("--interactive", "-i", action="store_true", help="Open in Neovim with interactive in-line diff preview")
+    parser.add_argument("--interactive", "-i", action="store_true", help="Open target file at line in $EDITOR")
     parser.add_argument("--engine", choices=["agy", "opencode", "auto"], default="agy", help="Execution engine (default: agy)")
     parser.add_argument("--model", "-m", type=str, default=None, help="LLM model override")
     parser.add_argument("--list", action="store_true", help="List all detected TODO tasks without executing")
