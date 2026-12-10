@@ -48,6 +48,9 @@ Symlinks `taskflow` and `agent` into `~/.local/bin/`.
 # Scan and list all in-line tasks
 taskflow --list
 
+# Scan for unimplemented stubs (pass, ..., todo!(), sorry, empty bodies)
+taskflow --stubs
+
 # View recent file modification history
 taskflow history
 

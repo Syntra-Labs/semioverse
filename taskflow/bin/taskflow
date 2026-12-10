@@ -243,24 +243,87 @@ def extract_tasks_from_file(file_path: Path) -> List[Dict[str, Any]]:
     return tasks
 
 
-def scan_project_tasks(root_dir: Path) -> List[Dict[str, Any]]:
+def _iter_source_files(root_dir: Path):
     ignore_dirs = {".git", "vendor", "target", "build", ".lake", "__pycache__", ".venv", "venv", "node_modules", "logs"}
     scan_exts = {".py", ".rs", ".lean", ".sh", ".c", ".cpp", ".h", ".hpp", ".js", ".ts", ".go", ".lua"}
-
-    all_tasks = []
     for dirpath, dirnames, filenames in os.walk(root_dir):
         dirnames[:] = [d for d in dirnames if d not in ignore_dirs and not d.startswith(".")]
         for fname in filenames:
             ext = os.path.splitext(fname)[1]
             if ext in scan_exts:
-                fpath = Path(dirpath) / fname
-                tasks = extract_tasks_from_file(fpath)
-                all_tasks.extend(tasks)
+                yield Path(dirpath) / fname
+
+
+def scan_project_tasks(root_dir: Path) -> List[Dict[str, Any]]:
+    all_tasks = []
+    for fpath in _iter_source_files(root_dir):
+        all_tasks.extend(extract_tasks_from_file(fpath))
 
     # Sort: Tier A > Tier B > Tier C > Unstructured U
     tier_weight = {"A": 1, "B": 2, "C": 3, "U": 4}
     all_tasks.sort(key=lambda t: (tier_weight.get(t["tier"], 5), t["file"], t["line"]))
     return all_tasks
+
+
+_STUB_RULES: Dict[str, List[Tuple[str, re.Pattern]]] = {
+    ".py": [
+        ("PASS_BODY", re.compile(r"^\s*(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:]+)?:\s*pass\b")),
+        ("ELLIPSIS_BODY", re.compile(r"^\s*(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:]+)?:\s*\.\.\.\s*(?:#.*)?$")),
+        ("NOT_IMPLEMENTED", re.compile(r"\braise\s+NotImplementedError\b")),
+    ],
+    ".rs": [
+        ("UNIMPLEMENTED_MACRO", re.compile(r"\b(?:todo|unimplemented)!\s*\(")),
+    ],
+    ".lean": [
+        ("SORRY", re.compile(r"(?:^|\s)sorry(?:\s|$|--)")),
+    ],
+    ".c": [
+        ("EMPTY_BODY", re.compile(r"^\s*(?:static\s+|inline\s+)*[\w*&\s]+\s+\w+\s*\([^)]*\)\s*\{\s*\}\s*$")),
+    ],
+    ".cpp": [
+        ("EMPTY_BODY", re.compile(r"^\s*(?:static\s+|inline\s+|virtual\s+)*[\w:<>,*&\s]+\s+\w+\s*\([^)]*\)\s*(?:const\s*)?\{\s*\}\s*$")),
+    ],
+    ".js": [
+        ("NOT_IMPLEMENTED", re.compile(r"\bthrow\s+new\s+Error\s*\(\s*['\"][^'\"]*(?:not\s+implemented|todo)[^'\"]*['\"]", re.IGNORECASE)),
+        ("EMPTY_BODY", re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+\w+\s*\([^)]*\)\s*\{\s*\}\s*$")),
+    ],
+    ".ts": [
+        ("NOT_IMPLEMENTED", re.compile(r"\bthrow\s+new\s+Error\s*\(\s*['\"][^'\"]*(?:not\s+implemented|todo)[^'\"]*['\"]", re.IGNORECASE)),
+        ("EMPTY_BODY", re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+\w+\s*\([^)]*\)\s*(?::[^{]+)?\{\s*\}\s*$")),
+    ],
+}
+
+
+def extract_stubs_from_file(file_path: Path) -> List[Dict[str, Any]]:
+    rules = _STUB_RULES.get(file_path.suffix)
+    if not rules or not file_path.is_file():
+        return []
+    try:
+        lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except Exception:
+        return []
+
+    stubs = []
+    for idx, line in enumerate(lines, 1):
+        for kind, pat in rules:
+            if pat.search(line):
+                stubs.append({
+                    "file": str(file_path),
+                    "line": idx,
+                    "kind": kind,
+                    "lang": file_path.suffix.lstrip("."),
+                    "snippet": line.strip(),
+                })
+                break
+    return stubs
+
+
+def scan_project_stubs(root_dir: Path) -> List[Dict[str, Any]]:
+    all_stubs = []
+    for fpath in _iter_source_files(root_dir):
+        all_stubs.extend(extract_stubs_from_file(fpath))
+    all_stubs.sort(key=lambda s: (s["file"], s["line"]))
+    return all_stubs
 
 
 def run_llm_task(prompt: str, engine: str = "agy", model: Optional[str] = None) -> Tuple[Optional[str], str]:
@@ -873,6 +936,7 @@ def main():
     parser.add_argument("--engine", choices=["agy", "opencode", "auto"], default="agy", help="Execution engine (default: agy)")
     parser.add_argument("--model", "-m", type=str, default=None, help="LLM model override")
     parser.add_argument("--list", action="store_true", help="List all detected TODO tasks without executing")
+    parser.add_argument("--stubs", action="store_true", help="Scan for unimplemented stubs (pass, ..., todo!(), sorry, empty bodies)")
     parser.add_argument("--history", action="store_true", help="Show recent file modification history in the repository")
     parser.add_argument("--budget", type=int, default=16000, help="Dependency context token budget for Code Graph IR")
     parser.add_argument("--dry-run", action="store_true", help="Print prompt and context without calling LLM")
@@ -911,21 +975,38 @@ def main():
 
     target_path = Path(raw_target).resolve()
 
-    if args.list:
+    if args.list or args.stubs:
         scan_dir = target_path if target_path.is_dir() else target_path.parent
-        tasks = scan_project_tasks(scan_dir)
-        print(f"\n{BOLD}{CYAN}=== In-Line Source Tasks ({len(tasks)} found in {scan_dir.name}) ==={RESET}")
-        print(f"{'TIER':<6} {'ID':<24} {'LOCATION':<30} {'DESCRIPTION'}")
-        print("─" * 90)
-        for t in tasks:
-            rel = Path(t['file']).name
-            loc = f"{rel}:{t['line']}"
-            desc = t['description']
-            if len(desc) > 40:
-                desc = desc[:37] + "..."
-            tier_color = RED if t['tier'] == 'A' else (YELLOW if t['tier'] == 'B' else (BLUE if t['tier'] == 'C' else DIM))
-            print(f"{tier_color}{t['tier']:<6}{RESET} {t['id']:<24} {loc:<30} {desc}")
-        print()
+        if args.list:
+            tasks = scan_project_tasks(scan_dir)
+            print(f"\n{BOLD}{CYAN}=== In-Line Source Tasks ({len(tasks)} found in {scan_dir.name}) ==={RESET}")
+            print(f"{'TIER':<6} {'ID':<24} {'LOCATION':<30} {'DESCRIPTION'}")
+            print("─" * 90)
+            for t in tasks:
+                rel = Path(t['file']).name
+                loc = f"{rel}:{t['line']}"
+                desc = t['description']
+                if len(desc) > 40:
+                    desc = desc[:37] + "..."
+                tier_color = RED if t['tier'] == 'A' else (YELLOW if t['tier'] == 'B' else (BLUE if t['tier'] == 'C' else DIM))
+                print(f"{tier_color}{t['tier']:<6}{RESET} {t['id']:<24} {loc:<30} {desc}")
+            print()
+        if args.stubs:
+            stubs = scan_project_stubs(scan_dir)
+            print(f"\n{BOLD}{CYAN}=== Unimplemented Stubs ({len(stubs)} found in {scan_dir.name}) ==={RESET}")
+            print(f"{'KIND':<20} {'LOCATION':<34} {'SNIPPET'}")
+            print("─" * 90)
+            for s in stubs:
+                try:
+                    rel_p = str(Path(s['file']).relative_to(scan_dir))
+                except ValueError:
+                    rel_p = Path(s['file']).name
+                loc = f"{rel_p}:{s['line']}"
+                snip = s['snippet']
+                if len(snip) > 48:
+                    snip = snip[:45] + "..."
+                print(f"{YELLOW}{s['kind']:<20}{RESET} {loc:<34} {snip}")
+            print()
         return 0
 
     if target_path.is_dir():
