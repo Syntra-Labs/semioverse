@@ -4,7 +4,7 @@ skinparam BoxPadding 10
 
 box "Design & Verification" #LightCyan
 participant "Tier 1: Human Specs\n(English / Markdown)" as T1
-participant "Tier 2: Visual DSLs\n(PlantUML / D2)" as T2
+participant "Tier 2: Visual DSLs\n(PlantUML / D2), and Semi-formal Specs" as T2
 participant "Tier 5: Formal Logic\n(TLA+ / Lean 4)" as T5
 end box
 

@@ -1,0 +1,9 @@
+{"plugins": [],
+ "package": "semioverse",
+ "options": {},
+ "name": "Gap",
+ "isModule": false,
+ "importArts":
+ {"semioverse":
+  [["/home/yassine/Code/semioverse-merge/.lake/build/lib/lean/semioverse.olean"]]},
+ "dynlibs": []}
